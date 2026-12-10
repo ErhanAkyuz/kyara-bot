@@ -1,0 +1,22 @@
+{
+  "name": "kyara-bot",
+  "version": "1.0.0",
+  "description": "Bot Discord qui te ping quand tes boosters gratuits Kyara sont pleins",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test",
+    "check": "node scripts/check-push.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^16.6.1",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.2"
+  }
+}
