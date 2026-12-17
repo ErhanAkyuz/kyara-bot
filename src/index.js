@@ -4,13 +4,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, Events, GatewayIntentBits, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { AutopushClient, DEFAULT_PUSH_SERVER } from './autopush.js';
+import { nightConfirmRow, parseButtonId } from './buttons.js';
 import { kyaraCommand } from './commands.js';
 import { createDeliver } from './deliver.js';
+import { NIGHT_ENABLED, NIGHT_WARNING } from './messages.js';
 import { Relay } from './relay.js';
 import { Store } from './store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (...args) => console.log(new Date().toISOString(), ...args);
+const NIGHT_CHECK_MS = 30_000; // fréquence de vérification des rappels de nuit
 
 const token = process.env.DISCORD_TOKEN?.trim();
 if (!token) {
@@ -50,6 +53,7 @@ client.once(Events.ClientReady, async (c) => {
   log(`Connecté à Discord en tant que ${c.user.tag} (${c.guilds.cache.size} serveur(s))`);
   await Promise.all(c.guilds.cache.map(registerCommands));
   push.start(); // seulement maintenant : on peut envoyer les alertes qui attendaient
+  setInterval(() => relay.checkNightReminders().catch((err) => log('Erreur sur les rappels de nuit :', err)), NIGHT_CHECK_MS);
 });
 
 client.on(Events.GuildCreate, (guild) => {
@@ -57,9 +61,32 @@ client.on(Events.GuildCreate, (guild) => {
   registerCommands(guild);
 });
 
+const ephemeral = { flags: MessageFlags.Ephemeral };
+
+/** Boutons « J'ai ouvert mes boosters » (sous les alertes) et confirmation du rappel de nuit. */
+async function handleButton(interaction) {
+  const button = parseButtonId(interaction.customId);
+  if (!button) return;
+  try {
+    if (button.userId !== interaction.user.id) {
+      await interaction.reply({ content: 'Ce bouton est pour quelqu’un d’autre. Pour toi, tape `/kyara ouverts`.', ...ephemeral });
+      return;
+    }
+    if (button.action === 'ouverts') {
+      await interaction.reply({ content: await relay.markOpened(interaction.user.id), ...ephemeral });
+    } else if (button.action === 'nuit') {
+      const enabled = await relay.setNight(interaction.user.id, true);
+      await interaction.update({ content: enabled ? NIGHT_ENABLED : 'Tu n’es plus relié : tape d’abord `/kyara lier`.', components: [] });
+    }
+  } catch (err) {
+    log('Erreur sur un bouton :', err);
+    await interaction.reply({ content: `❌ ${err.message}`, ...ephemeral }).catch(() => {});
+  }
+}
+
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (interaction.isButton()) return handleButton(interaction);
   if (!interaction.isChatInputCommand() || interaction.commandName !== 'kyara') return;
-  const ephemeral = { flags: MessageFlags.Ephemeral };
 
   try {
     switch (interaction.options.getSubcommand()) {
@@ -97,6 +124,23 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await interaction.reply({ content, ...ephemeral });
         return;
       }
+      case 'nuit': {
+        if (!relay.isLinked(interaction.user.id)) {
+          await interaction.reply({ content: 'Tu n’es pas encore relié : tape d’abord `/kyara lier`.', ...ephemeral });
+          return;
+        }
+        if (interaction.options.getString('etat', true) === 'on') {
+          // L'avertissement d'abord : le rappel ne s'active qu'avec le bouton de confirmation.
+          await interaction.reply({ content: NIGHT_WARNING, components: [nightConfirmRow(interaction.user.id)], ...ephemeral });
+        } else {
+          await relay.setNight(interaction.user.id, false);
+          await interaction.reply({ content: '☀️ Rappel de nuit désactivé : la nuit, tu n’auras plus d’alerte (comme avec Kyara seul).', ...ephemeral });
+        }
+        return;
+      }
+      case 'ouverts':
+        await interaction.reply({ content: await relay.markOpened(interaction.user.id), ...ephemeral });
+        return;
       case 'delier': {
         const removed = await relay.unlink(interaction.user.id);
         await interaction.reply({

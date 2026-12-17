@@ -20,6 +20,20 @@ export const kyaraCommand = new SlashCommandBuilder()
         { name: 'Dans ce salon', value: 'salon' },
       )))
   .addSubcommand((sub) => sub
+    .setName('nuit')
+    .setDescription('Rappel de nuit (23 h – 9 h) : Kyara ne prévient pas la nuit, le bot peut le faire')
+    .addStringOption((opt) => opt
+      .setName('etat')
+      .setDescription('Activer ou désactiver le rappel de nuit')
+      .setRequired(true)
+      .addChoices(
+        { name: 'Activer', value: 'on' },
+        { name: 'Désactiver', value: 'off' },
+      )))
+  .addSubcommand((sub) => sub
+    .setName('ouverts')
+    .setDescription('Dire au bot que tu viens d’ouvrir tes boosters (pour le rappel de nuit)'))
+  .addSubcommand((sub) => sub
     .setName('delier')
     .setDescription('Arrêter les alertes Kyara'))
   .addSubcommand((sub) => sub

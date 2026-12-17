@@ -2,7 +2,8 @@
 // les notifications Kyara reçues en messages à envoyer.
 import { ACK } from './autopush.js';
 import { createSubscriptionKeys, decryptPush } from './crypto.js';
-import { alertFor, deliversByDm, linkInstructions } from './messages.js';
+import { alertFor, deliversByDm, linkInstructions, nightAlertFor } from './messages.js';
+import { FULL_REFILL_MS, inNightWindow } from './night.js';
 
 /**
  * Chaque matin vers 9 h, Kyara envoie plusieurs fois « boosters pleins » à la même personne
@@ -89,6 +90,78 @@ export class Relay {
     return true;
   }
 
+  isLinked(userId) {
+    return Boolean(this.store.findByUser(userId));
+  }
+
+  /** /kyara nuit : active ou coupe le rappel de nuit. Renvoie false si la personne n'est pas reliée. */
+  async setNight(userId, enabled) {
+    const found = this.store.findByUser(userId);
+    if (!found) return false;
+    if (enabled) found.sub.night = { ...found.sub.night, enabled: true };
+    else delete found.sub.night;
+    await this.store.save();
+    this.log(`Rappel de nuit ${enabled ? 'activé' : 'désactivé'} pour ${userId}`);
+    return true;
+  }
+
+  /**
+   * Bouton « J'ai ouvert mes boosters » ou /kyara ouverts : le stock sera plein dans 100 min.
+   * Si ça tombe la nuit, le bot préviendra lui-même. Renvoie la réponse à afficher.
+   */
+  async markOpened(userId) {
+    const found = this.store.findByUser(userId);
+    if (!found) return 'Tu n’es pas relié. Tape d’abord `/kyara lier`.';
+    const { sub } = found;
+    if (!sub.night?.enabled) return 'Le rappel de nuit n’est pas activé. Tape `/kyara nuit etat:Activer` si tu le veux.';
+
+    const fullAt = this.now() + FULL_REFILL_MS;
+    const when = `<t:${Math.floor(fullAt / 1000)}:t>`;
+    if (inNightWindow(fullAt)) {
+      sub.night.fullAt = new Date(fullAt).toISOString();
+      await this.store.save();
+      this.log(`Rappel de nuit prévu pour ${userId} à ${sub.night.fullAt}`);
+      return `🌙 Noté ! Ton stock sera plein vers ${when}. Kyara ne prévient pas la nuit, donc je te préviendrai.`;
+    }
+    delete sub.night.fullAt;
+    await this.store.save();
+    return `✅ Noté ! Ton stock sera plein vers ${when} : Kyara te préviendra lui-même.`;
+  }
+
+  /** Appelé toutes les 30 s : envoie les rappels de nuit arrivés à échéance. */
+  async checkNightReminders() {
+    const now = this.now();
+    const due = this.store.all().filter(([, sub]) => sub.night?.fullAt && Date.parse(sub.night.fullAt) <= now);
+    if (!due.length) return;
+    // Retirés avant l'envoi : un seul rappel, même si la vérification suivante tombe pendant l'envoi.
+    for (const [, sub] of due) delete sub.night.fullAt;
+    await this.store.save();
+
+    for (const [, sub] of due) {
+      if (!inNightWindow(now)) {
+        this.log(`Rappel de nuit de ${sub.userId} abandonné : il fait jour, Kyara reprend la main`);
+        continue;
+      }
+      if (!this.#claimBoostersAlert(sub, now)) {
+        this.log(`Rappel de nuit de ${sub.userId} ignoré : Kyara vient de le prévenir`);
+        continue;
+      }
+      this.log(`Rappel de nuit pour ${sub.userId}`);
+      await this.deliver(sub, nightAlertFor(sub.userId, { mention: !deliversByDm(sub) }), { openedButton: true });
+    }
+    await this.store.save();
+  }
+
+  /**
+   * Note l'alerte « boosters pleins » de cette personne, sauf si elle en a déjà eu une
+   * il y a moins de DUPLICATE_WINDOW_MS (renvoie alors false : c'est un doublon).
+   */
+  #claimBoostersAlert(sub, now) {
+    if (sub.lastAlertAt && now - Date.parse(sub.lastAlertAt) < DUPLICATE_WINDOW_MS) return false;
+    sub.lastAlertAt = new Date(now).toISOString();
+    return true;
+  }
+
   /** /kyara delier : supprime l'abonnement. Renvoie false si la personne n'était pas reliée. */
   async unlink(userId) {
     const found = this.store.findByUser(userId);
@@ -112,7 +185,11 @@ export class Relay {
     if (sub.needsRelink) return '⚠️ Ta liaison doit être refaite : tape `/kyara lier` et recolle la nouvelle ligne.';
     const last = sub.lastAlertAt ? `Dernière alerte : <t:${unix(sub.lastAlertAt)}:R>.` : 'Pas encore d’alerte « boosters pleins ».';
     const where = deliversByDm(sub) ? 'en MP' : `dans <#${sub.channelId}>`;
-    return `✅ Relié depuis <t:${unix(sub.linkedAt)}:R>. Je te préviens ${where} quand tes boosters sont pleins (sauf la nuit, 23 h – 9 h). ${last}\nPour changer : \`/kyara alertes\`.`;
+    let night;
+    if (!sub.night?.enabled) night = 'La nuit (23 h – 9 h), Kyara ne prévient pas : `/kyara nuit` pour un rappel du bot.';
+    else if (sub.night.fullAt) night = `🌙 Rappel de nuit activé : prochain rappel vers <t:${unix(sub.night.fullAt)}:t>.`;
+    else night = '🌙 Rappel de nuit activé : appuie sur « J’ai ouvert mes boosters » après les avoir ouverts.';
+    return `✅ Relié depuis <t:${unix(sub.linkedAt)}:R>. Je te préviens ${where} quand tes boosters sont pleins. ${last}\n${night}\nPour changer : \`/kyara alertes\`.`;
   }
 
   /** Une notification arrive du service : on la déchiffre et on prévient la bonne personne. */
@@ -137,18 +214,15 @@ export class Relay {
     const text = alertFor(payload, sub.userId, { mention: !deliversByDm(sub) });
     if (!text) return;
 
-    if (payload.kind === 'boosters') {
-      // Marqué avant l'envoi : les doublons arrivent pendant que le premier message part.
-      const now = this.now();
-      if (sub.lastAlertAt && now - Date.parse(sub.lastAlertAt) < DUPLICATE_WINDOW_MS) {
-        this.log(`Alerte « boosters » en double pour ${sub.userId} (${payload.count ?? '?'} boosters), ignorée`);
-        return;
-      }
-      sub.lastAlertAt = new Date(now).toISOString();
+    const boosters = payload.kind === 'boosters';
+    // Marqué avant l'envoi : les doublons arrivent pendant que le premier message part.
+    if (boosters && !this.#claimBoostersAlert(sub, this.now())) {
+      this.log(`Alerte « boosters » en double pour ${sub.userId} (${payload.count ?? '?'} boosters), ignorée`);
+      return;
     }
 
     this.log(`Notification « ${payload.kind} » pour ${sub.userId}`);
-    await this.deliver(sub, text);
+    await this.deliver(sub, text, { openedButton: boosters && Boolean(sub.night?.enabled) });
     if (payload.kind === 'boosters') await this.store.save();
   }
 }

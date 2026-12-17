@@ -34,6 +34,24 @@ export function alertFor(payload, userId, { mention = true } = {}) {
   }
 }
 
+/** Alerte envoyée par le bot lui-même la nuit, 100 min après « J'ai ouvert mes boosters ». */
+export function nightAlertFor(userId, { mention = true } = {}) {
+  const prefix = mention ? `<@${userId}> ` : '';
+  return `${prefix}🌙 Rappel de nuit : tes boosters gratuits Kyara devraient être pleins (100 min depuis que tu les as ouverts). Va les ouvrir 👉 <${KYARA_URL}>`;
+}
+
+/** Montré avant d'activer le rappel de nuit, avec le bouton de confirmation. */
+export const NIGHT_WARNING = [
+  '⚠️ **Avant d’activer le rappel de nuit**',
+  'Kyara n’envoie pas l’alerte entre 23 h et 9 h, et son détecteur de robots surveille les ouvertures de boosters entre 2 h et 7 h, ainsi que les longues suites d’heures sans pause. Un compte signalé est retiré des classements le temps d’une vérification, et il est banni (un jour, plusieurs jours ou définitivement) si l’équipe conclut à un robot.',
+  'Le bot ne joue pas à ta place, il te prévient seulement. Mais ouvrir tes boosters toutes les nuits peut faire signaler ton compte : c’est à toi de voir.',
+  '',
+  '**Comment ça marche** : après avoir ouvert tes boosters, appuie sur **J\'ai ouvert mes boosters** sous ta dernière alerte (ou tape `/kyara ouverts`). Si ton stock est plein entre 23 h et 9 h, c’est moi qui te préviens, 100 min plus tard. Pour arrêter : `/kyara nuit etat:Désactiver`.',
+].join('\n');
+
+/** Remplace l'avertissement une fois le rappel de nuit activé. */
+export const NIGHT_ENABLED = '🌙 Rappel de nuit activé. Après avoir ouvert tes boosters, appuie sur **J\'ai ouvert mes boosters** sous ta dernière alerte (ou tape `/kyara ouverts`). Si ton stock est plein entre 23 h et 9 h, je te préviens 100 min plus tard. Pour arrêter : `/kyara nuit etat:Désactiver`.';
+
 /**
  * Ligne de code à coller dans la console de kyara.games (connecté à son compte) :
  * elle ajoute l'abonnement du bot aux appareils qui reçoivent l'alerte « boosters pleins »,

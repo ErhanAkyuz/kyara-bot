@@ -65,16 +65,31 @@ Après une mise à jour des fichiers : `sudo systemctl restart kyara-bot`.
 | `/kyara lier` | À taper dans n'importe quel salon du serveur. Le bot te répond, à toi seul, avec la ligne à coller dans la console de kyara.games. Les alertes arrivent ensuite **en message privé**, en commençant par la confirmation de liaison. |
 | `/kyara alertes destination:En message privé` | Alertes en MP : personne d'autre ne les voit. Le bot t'envoie tout de suite un MP pour vérifier que ça passe. |
 | `/kyara alertes destination:Dans ce salon` | Alertes dans le salon où tu tapes la commande, avec une mention. |
-| `/kyara statut` | Dit si tu es relié, où arrivent tes alertes, et la date de la dernière. |
+| `/kyara nuit etat:Activer` | Rappel de nuit, en option (voir plus bas). Le bot affiche d'abord l'avertissement, puis s'active avec un bouton de confirmation. |
+| `/kyara nuit etat:Désactiver` | Coupe le rappel de nuit. |
+| `/kyara ouverts` | Comme le bouton **J'ai ouvert mes boosters** : à utiliser si tu n'as pas d'alerte sous la main. |
+| `/kyara statut` | Dit si tu es relié, où arrivent tes alertes, la date de la dernière et le prochain rappel de nuit. |
 | `/kyara delier` | Arrête les alertes. |
 
 En mode MP, si tes messages privés sont fermés, le bot te prévient dans le dernier salon où tu as tapé une commande `/kyara`, et t'explique comment les ouvrir.
 Les liaisons créées avant l'option MP restent dans leur salon : `/kyara alertes` permet de passer en MP.
 
+### Rappel de nuit (en option)
+
+Kyara n'envoie pas l'alerte entre 23 h et 9 h. Avec `/kyara nuit etat:Activer`, le bot prend le relais :
+
+1. Tes alertes ont un bouton **J'ai ouvert mes boosters**. Appuie dessus juste après les avoir ouverts.
+2. Le bot sait alors que ton stock sera plein 100 minutes plus tard (1 booster toutes les 10 minutes).
+3. Si ça tombe entre 22 h 50 et 9 h, c'est lui qui te prévient, avec le même bouton pour le rappel suivant. En journée, il laisse Kyara faire.
+
+Le bot ne voit pas quand tu ouvres tes boosters : sans appui sur le bouton, pas de rappel. Si tu n'en as ouvert qu'une partie, le rappel arrive en retard. Si le Raspberry était éteint jusqu'au matin, le rappel est abandonné et Kyara reprend à 9 h.
+
+⚠️ **Risque pour ton compte Kyara** : le détecteur de robots de Kyara relève les ouvertures de boosters entre 2 h et 7 h et les longues suites d'heures sans pause. Un compte signalé est retiré des classements le temps d'une vérification, et il est banni (un jour, plusieurs jours ou définitivement) si l'équipe conclut à un robot. Le bot ne joue pas à ta place, mais ouvrir tes boosters toutes les nuits peut faire signaler ton compte. C'est pour ça que l'option est désactivée par défaut et que chacun l'active lui-même, après avoir lu l'avertissement.
+
 ## Bon à savoir
 
 - L'alerte part quand le stock est **plein** : 10 en temps normal, **15 pendant les événements « boostés »** de Kyara.
-- **Pas d'alerte la nuit** : Kyara n'envoie jamais l'alerte « boosters pleins » entre 23 h et 9 h. C'est indiqué dans ses propres réglages de notifications et ça ne se désactive pas. La notification de test, elle, arrive à toute heure.
+- **Pas d'alerte la nuit** : Kyara n'envoie jamais l'alerte « boosters pleins » entre 23 h et 9 h. C'est indiqué dans ses propres réglages de notifications et ça ne se désactive pas : seul le rappel de nuit du bot (ci-dessus) prend le relais. La notification de test, elle, arrive à toute heure.
 - **Doublons du matin** : vers 9 h, Kyara envoie souvent 3 à 5 fois l'alerte à la même personne en moins d'une minute. Le bot n'en garde qu'une : une alerte qui arrive moins de 5 minutes après la précédente est ignorée (et notée dans le journal).
 - Kyara n'envoie peut-être pas l'alerte si tu es sur le site au même moment.
 - Si le Raspberry était éteint, les alertes en attente arrivent à son redémarrage, si Kyara les a gardées assez longtemps.
@@ -84,14 +99,16 @@ Les liaisons créées avant l'option MP restent dans leur salon : `/kyara alerte
 ## Développement
 
 ```bash
-npm test          # tests unitaires (déchiffrement, messages, liaisons, stockage)
+npm test          # tests unitaires (déchiffrement, messages, liaisons, rappel de nuit, stockage)
 npm run check     # test réel de réception d'une notification via Mozilla
 ```
 
 | Fichier | Rôle |
 |---|---|
 | `src/index.js` | Démarrage : bot Discord et commandes `/kyara` |
-| `src/relay.js` | Lier, délier, choisir MP ou salon, transformer une notification Kyara en message |
+| `src/relay.js` | Lier, délier, choisir MP ou salon, transformer une notification Kyara en message, rappels de nuit |
+| `src/night.js` | Heure de nuit (heure de Paris) et temps de remplissage du stock |
+| `src/buttons.js` | Boutons « J'ai ouvert mes boosters » et confirmation du rappel de nuit |
 | `src/deliver.js` | Envoi en MP ou dans le salon, avec repli sur l'autre si besoin |
 | `src/autopush.js` | Connexion au service de notifications de Mozilla |
 | `src/crypto.js` | Clés et déchiffrement des notifications (RFC 8291) |

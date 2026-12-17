@@ -27,10 +27,10 @@ async function setup({ now, deliverDelayMs = 0 } = {}) {
   const store = await Store.load(path.join(dir, 'state.json'));
   const push = fakePush();
   const delivered = [];
-  const deliver = async (sub, text) => {
+  const deliver = async (sub, text, options = {}) => {
     // Un vrai envoi Discord prend du temps : les notifications suivantes arrivent pendant ce temps.
     if (deliverDelayMs) await new Promise((r) => setTimeout(r, deliverDelayMs));
-    delivered.push({ sub, text });
+    delivered.push({ sub, text, options });
   };
   const relay = new Relay({ store, push, deliver, log: () => {}, ...(now && { now }) });
   return { dir, store, push, delivered, relay, cleanup: () => rm(dir, { recursive: true, force: true }) };
@@ -259,5 +259,162 @@ test('la rafale de quelqu’un ne bloque pas l’alerte d’un autre', async () 
       t.relay.handleNotification(pushFor(b.sub, { kind: 'boosters', count: 10 }, b.channelID, 'b1')),
     ]);
     assert.deepEqual(t.delivered.map((d) => d.sub.userId).sort(), ['111', '222']);
+  } finally { await t.cleanup(); }
+});
+
+// --- Rappel de nuit : Kyara n'envoie rien de 23 h à 9 h, le bot prend le relais pour ceux qui l'activent.
+
+const at = (iso) => Date.parse(iso);
+const MIN = 60 * 1000;
+
+test('nuit activée : l’alerte Kyara porte le bouton « J’ai ouvert », sinon non', async () => {
+  const t = await setup();
+  try {
+    await t.relay.link(ALICE);
+    const { channelID, sub } = t.store.findByUser('111');
+    await t.relay.handleNotification(pushFor(sub, { kind: 'boosters', count: 10 }, channelID, 'v1'));
+    assert.equal(t.delivered[0].options.openedButton, false);
+
+    assert.equal(await t.relay.setNight('111', true), true);
+    sub.lastAlertAt = undefined;
+    await t.relay.handleNotification(pushFor(sub, { kind: 'boosters', count: 10 }, channelID, 'v2'));
+    assert.equal(t.delivered[1].options.openedButton, true);
+  } finally { await t.cleanup(); }
+});
+
+test('activer la nuit sans être relié → false', async () => {
+  const t = await setup();
+  try {
+    assert.equal(t.relay.isLinked('111'), false);
+    assert.equal(await t.relay.setNight('111', true), false);
+    await t.relay.link(ALICE);
+    assert.equal(t.relay.isLinked('111'), true);
+  } finally { await t.cleanup(); }
+});
+
+test('ouverts à 22 h 30 → plein à 0 h 10 : c’est le bot qui préviendra', async () => {
+  const t = await setup({ now: () => at('2026-12-17T21:30:00Z') });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    const reply = await t.relay.markOpened('111');
+    assert.match(reply, /je te préviendrai/i);
+    assert.match(reply, new RegExp(`<t:${at('2026-12-17T23:10:00Z') / 1000}:t>`));
+    assert.equal(t.store.findByUser('111').sub.night.fullAt, '2026-12-17T23:10:00.000Z');
+  } finally { await t.cleanup(); }
+});
+
+test('ouverts à 13 h → plein en journée : Kyara préviendra, pas de rappel du bot', async () => {
+  const t = await setup({ now: () => at('2026-12-17T12:00:00Z') });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    assert.match(await t.relay.markOpened('111'), /Kyara te préviendra/);
+    assert.equal(t.store.findByUser('111').sub.night.fullAt, undefined);
+  } finally { await t.cleanup(); }
+});
+
+test('« J’ai ouvert » sans rappel de nuit ou sans liaison → explication', async () => {
+  const t = await setup();
+  try {
+    assert.match(await t.relay.markOpened('111'), /pas relié/i);
+    await t.relay.link(ALICE);
+    assert.match(await t.relay.markOpened('111'), /\/kyara nuit/);
+  } finally { await t.cleanup(); }
+});
+
+test('rappel de nuit envoyé à l’heure prévue, une seule fois, avec le bouton', async () => {
+  let clock = at('2026-12-17T21:30:00Z');
+  const t = await setup({ now: () => clock });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    await t.relay.markOpened('111');
+
+    clock = at('2026-12-17T23:09:00Z');
+    await t.relay.checkNightReminders();
+    assert.equal(t.delivered.length, 0, 'pas avant l’heure');
+
+    clock = at('2026-12-17T23:10:00Z');
+    await t.relay.checkNightReminders();
+    clock += MIN;
+    await t.relay.checkNightReminders();
+
+    assert.equal(t.delivered.length, 1);
+    assert.match(t.delivered[0].text, /pleins/);
+    assert.equal(t.delivered[0].options.openedButton, true);
+    const { sub } = t.store.findByUser('111');
+    assert.equal(sub.night.fullAt, undefined);
+    assert.equal(sub.lastAlertAt, '2026-12-17T23:10:00.000Z');
+  } finally { await t.cleanup(); }
+});
+
+test('bot éteint toute la nuit → rappel abandonné après 9 h (Kyara reprend la main)', async () => {
+  let clock = at('2026-12-17T21:30:00Z');
+  const t = await setup({ now: () => clock });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    await t.relay.markOpened('111');
+    clock = at('2026-12-18T08:30:00Z'); // 9 h 30 à Paris
+    await t.relay.checkNightReminders();
+    assert.equal(t.delivered.length, 0);
+    assert.equal(t.store.findByUser('111').sub.night.fullAt, undefined);
+  } finally { await t.cleanup(); }
+});
+
+test('Kyara a déjà prévenu juste avant (vers 22 h 50) → pas de rappel en double', async () => {
+  let clock = at('2026-12-17T20:12:00Z');
+  const t = await setup({ now: () => clock });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    await t.relay.markOpened('111'); // plein prévu à 21:52Z, soit 22 h 52 à Paris
+    const { channelID, sub } = t.store.findByUser('111');
+
+    clock = at('2026-12-17T21:50:00Z');
+    await t.relay.handleNotification(pushFor(sub, { kind: 'boosters', count: 10 }, channelID));
+    clock = at('2026-12-17T21:52:00Z');
+    await t.relay.checkNightReminders();
+
+    assert.equal(t.delivered.length, 1);
+  } finally { await t.cleanup(); }
+});
+
+test('désactiver la nuit annule le rappel prévu', async () => {
+  let clock = at('2026-12-17T21:30:00Z');
+  const t = await setup({ now: () => clock });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    await t.relay.markOpened('111');
+    assert.equal(await t.relay.setNight('111', false), true);
+    clock = at('2026-12-17T23:10:00Z');
+    await t.relay.checkNightReminders();
+    assert.equal(t.delivered.length, 0);
+    assert.equal(t.store.findByUser('111').sub.night, undefined);
+  } finally { await t.cleanup(); }
+});
+
+test('le rappel prévu survit à un redémarrage du bot', async () => {
+  const t = await setup({ now: () => at('2026-12-17T21:30:00Z') });
+  try {
+    await t.relay.link(ALICE);
+    await t.relay.setNight('111', true);
+    await t.relay.markOpened('111');
+    const reloaded = await Store.load(path.join(t.dir, 'state.json'));
+    assert.equal(reloaded.findByUser('111').sub.night.fullAt, '2026-12-17T23:10:00.000Z');
+  } finally { await t.cleanup(); }
+});
+
+test('statut : indique le rappel de nuit et le prochain rappel', async () => {
+  const t = await setup({ now: () => at('2026-12-17T21:30:00Z') });
+  try {
+    await t.relay.link(ALICE);
+    assert.match(t.relay.status('111'), /\/kyara nuit/);
+    await t.relay.setNight('111', true);
+    assert.match(t.relay.status('111'), /rappel de nuit/i);
+    await t.relay.markOpened('111');
+    assert.match(t.relay.status('111'), new RegExp(`<t:${at('2026-12-17T23:10:00Z') / 1000}:t>`));
   } finally { await t.cleanup(); }
 });

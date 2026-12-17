@@ -93,3 +93,17 @@ test('panne qui dure → abandon après 3 essais, sans planter', async () => {
   assert.equal(await make(d)(SUB_DM, 'coucou'), false);
   assert.equal(d.sent.dm.length, 0);
 });
+
+const buttonIds = (msg) => (msg.components ?? []).flatMap((row) => row.toJSON().components.map((c) => c.custom_id));
+
+test('bouton « J’ai ouvert » demandé → joint au MP', async () => {
+  const d = fakeDiscord();
+  assert.equal(await make(d)(SUB_DM, 'coucou', { openedButton: true }), true);
+  assert.deepEqual(buttonIds(d.sent.dm[0]), ['kyara:ouverts:111']);
+});
+
+test('bouton « J’ai ouvert » demandé → joint aussi au message de salon (repli compris)', async () => {
+  const d = fakeDiscord({ dmErrors: [discordError(50007)] });
+  await make(d)(SUB_DM, 'coucou', { openedButton: true });
+  assert.deepEqual(buttonIds(d.sent.channel[0]), ['kyara:ouverts:111']);
+});

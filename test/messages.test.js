@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { alertFor, buildConsoleSnippet, linkInstructions, KYARA_PUSH_TOPICS } from '../src/messages.js';
+import { alertFor, buildConsoleSnippet, linkInstructions, KYARA_PUSH_TOPICS, nightAlertFor, NIGHT_ENABLED, NIGHT_WARNING } from '../src/messages.js';
 
 const USER = '123456789012345678';
 
@@ -115,4 +115,25 @@ test('instructions en mode MP : confirmation en MP et comment passer dans un sal
 
 test('instructions en mode salon : confirmation dans ce salon', () => {
   assert.match(linkInstructions(SUB, { deliverTo: 'channel' }), /dans ce salon/);
+});
+
+test('rappel de nuit : boosters pleins, avec ou sans mention', () => {
+  const dm = nightAlertFor(USER, { mention: false });
+  assert.match(dm, /pleins/);
+  assert.match(dm, /kyara\.games/);
+  assert.doesNotMatch(dm, /<@/);
+  assert.match(nightAlertFor(USER), new RegExp(`^<@${USER}> `));
+});
+
+test('avertissement du rappel de nuit : parle du détecteur de robots et du ban', () => {
+  assert.match(NIGHT_WARNING, /2 h/);
+  assert.match(NIGHT_WARNING, /robot/);
+  assert.match(NIGHT_WARNING, /banni/);
+  assert.match(NIGHT_WARNING, /J'ai ouvert mes boosters/);
+  assert.ok(NIGHT_WARNING.length < 2000, 'tient dans un message Discord');
+});
+
+test('confirmation du rappel de nuit : rappelle le bouton et comment arrêter', () => {
+  assert.match(NIGHT_ENABLED, /J'ai ouvert mes boosters/);
+  assert.match(NIGHT_ENABLED, /\/kyara nuit etat:Désactiver/);
 });
