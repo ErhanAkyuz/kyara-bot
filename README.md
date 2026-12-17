@@ -74,7 +74,8 @@ Les liaisons créées avant l'option MP restent dans leur salon : `/kyara alerte
 ## Bon à savoir
 
 - L'alerte part quand le stock est **plein** : 10 en temps normal, **15 pendant les événements « boostés »** de Kyara.
-- **Pas d'alerte la nuit** : Kyara n'envoie jamais l'alerte « boosters pleins » entre 23 h et 9 h. C'est indiqué dans ses propres réglages de notifications. La notification de test, elle, arrive à toute heure.
+- **Pas d'alerte la nuit** : Kyara n'envoie jamais l'alerte « boosters pleins » entre 23 h et 9 h. C'est indiqué dans ses propres réglages de notifications et ça ne se désactive pas. La notification de test, elle, arrive à toute heure.
+- **Doublons du matin** : vers 9 h, Kyara envoie souvent 3 à 5 fois l'alerte à la même personne en moins d'une minute. Le bot n'en garde qu'une : une alerte qui arrive moins de 5 minutes après la précédente est ignorée (et notée dans le journal).
 - Kyara n'envoie peut-être pas l'alerte si tu es sur le site au même moment.
 - Si le Raspberry était éteint, les alertes en attente arrivent à son redémarrage, si Kyara les a gardées assez longtemps.
 - Ça repose sur le service de notifications de Mozilla et sur le format des notifications de Kyara. Si l'un des deux change, il faudra adapter le bot. `npm run check` dit si la partie Mozilla fonctionne.

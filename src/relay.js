@@ -4,6 +4,13 @@ import { ACK } from './autopush.js';
 import { createSubscriptionKeys, decryptPush } from './crypto.js';
 import { alertFor, deliversByDm, linkInstructions } from './messages.js';
 
+/**
+ * Chaque matin vers 9 h, Kyara envoie plusieurs fois « boosters pleins » à la même personne
+ * en moins d'une minute. Un nouveau stock plein demande au moins 10 min (1 booster toutes les
+ * 10 min) : une alerte arrivée moins de 5 min après la précédente est un doublon.
+ */
+export const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
+
 const subscriptionOf = (sub) => ({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.publicKey, auth: sub.keys.auth } });
 const unix = (iso) => Math.floor(new Date(iso).getTime() / 1000);
 
@@ -14,12 +21,14 @@ export class Relay {
    * @param {{register: Function, unregister: Function, ack: Function}} deps.push
    * @param {(sub: object, text: string) => Promise<void>} deps.deliver  envoie un message pour cette liaison
    * @param {(...args: any[]) => void} [deps.log]
+   * @param {() => number} [deps.now]  horloge (remplacée dans les tests)
    */
-  constructor({ store, push, deliver, log = console.log }) {
+  constructor({ store, push, deliver, log = console.log, now = Date.now }) {
     this.store = store;
     this.push = push;
     this.deliver = deliver;
     this.log = log;
+    this.now = now;
   }
 
   /** Connexion (re)établie au service de notifications. */
@@ -127,11 +136,19 @@ export class Relay {
 
     const text = alertFor(payload, sub.userId, { mention: !deliversByDm(sub) });
     if (!text) return;
+
+    if (payload.kind === 'boosters') {
+      // Marqué avant l'envoi : les doublons arrivent pendant que le premier message part.
+      const now = this.now();
+      if (sub.lastAlertAt && now - Date.parse(sub.lastAlertAt) < DUPLICATE_WINDOW_MS) {
+        this.log(`Alerte « boosters » en double pour ${sub.userId} (${payload.count ?? '?'} boosters), ignorée`);
+        return;
+      }
+      sub.lastAlertAt = new Date(now).toISOString();
+    }
+
     this.log(`Notification « ${payload.kind} » pour ${sub.userId}`);
     await this.deliver(sub, text);
-    if (payload.kind === 'boosters') {
-      sub.lastAlertAt = new Date().toISOString();
-      await this.store.save();
-    }
+    if (payload.kind === 'boosters') await this.store.save();
   }
 }
